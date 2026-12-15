@@ -12,7 +12,7 @@
     "eval": "node --experimental-strip-types src/cli/evalGolden.ts"
   },
   "dependencies": {
-    "@google/genai": "^1.0.0",
+    "@google/genai": "^3.9.0",
     "@supabase/supabase-js": "^2.49.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
