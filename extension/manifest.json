@@ -8,7 +8,8 @@
     "https://www.linkedin.com/*",
     "https://media.licdn.com/*",
     "http://127.0.0.1/*",
-    "http://localhost/*"
+    "http://localhost/*",
+    "https://linkedin-ai-extractor.onrender.com/*"
   ],
   "background": {
     "service_worker": "background.js"
