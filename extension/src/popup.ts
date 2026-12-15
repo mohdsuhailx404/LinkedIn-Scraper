@@ -256,9 +256,12 @@ toggleCollectorBtn.addEventListener("click", async () => {
   if (stateResp?.running) {
     const stopResp = (await chrome.tabs.sendMessage(tab.id, {
       type: "STOP_AUTO_COLLECT",
-    })) as { stats?: Record<string, number> };
+    })) as { stats?: { scanned: number; saved: number; skipped: number; errors: number; lastError?: string } };
     toggleCollectorBtn.textContent = "Start Auto-Scroll";
-    collectorStatus.textContent = `Stopped. ${JSON.stringify(stopResp.stats ?? {})}`;
+    const s = stopResp.stats;
+    collectorStatus.textContent = s
+      ? `Stopped. Scanned ${s.scanned}, saved ${s.saved}, skipped ${s.skipped}, errors ${s.errors}${s.lastError ? `\nLast error: ${s.lastError}` : ""}`
+      : "Stopped.";
     return;
   }
 
@@ -323,12 +326,23 @@ async function refreshCollectorState() {
     .catch(() => null)) as {
     ok?: boolean;
     running?: boolean;
-    stats?: { scanned: number; saved: number; skipped: number; errors: number };
+    detectedPosts?: number;
+    stats?: {
+      scanned: number;
+      saved: number;
+      skipped: number;
+      errors: number;
+      lastError?: string;
+    };
   } | null;
 
   if (resp?.ok && resp.running) {
     toggleCollectorBtn.textContent = "Stop Auto-Scroll";
-    collectorStatus.textContent = `Running: saved ${resp.stats?.saved ?? 0}, skipped ${resp.stats?.skipped ?? 0}`;
+    collectorStatus.textContent = `Running: scanned ${resp.stats?.scanned ?? 0}, saved ${resp.stats?.saved ?? 0}, errors ${resp.stats?.errors ?? 0}${resp.stats?.lastError ? `\nLast error: ${resp.stats.lastError}` : ""}`;
+  } else if (resp?.ok) {
+    collectorStatus.textContent = `Detected ${resp.detectedPosts ?? 0} post card(s) on this LinkedIn tab.`;
+  } else {
+    collectorStatus.textContent = "Refresh this LinkedIn tab once after reloading the extension.";
   }
 }
 

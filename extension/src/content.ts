@@ -4,7 +4,13 @@ import { shouldProcessPost, type TopicFilterRule } from "./utils/preFilter";
 const BUTTON_ATTR = "data-li-ai-extractor-attached";
 
 let collectorRunning = false;
-let collectorStats = { scanned: 0, saved: 0, skipped: 0, errors: 0 };
+let collectorStats = {
+  scanned: 0,
+  saved: 0,
+  skipped: 0,
+  errors: 0,
+  lastError: "",
+};
 
 function injectButtons() {
   const posts = findPostElements(document);
@@ -22,10 +28,10 @@ function injectButtons() {
     btn.title = "Extract all post & flyer details with Gemini AI";
     Object.assign(btn.style, {
       position: "absolute",
-      top: "10px",
-      right: "48px",
-      zIndex: "999",
-      padding: "4px 10px",
+      top: "12px",
+      right: "52px",
+      zIndex: "9999",
+      padding: "5px 12px",
       borderRadius: "999px",
       border: "1px solid #0a66c2",
       background: "#ffffff",
@@ -33,7 +39,7 @@ function injectButtons() {
       fontSize: "12px",
       fontWeight: "600",
       cursor: "pointer",
-      boxShadow: "0 1px 4px rgba(0,0,0,0.12)",
+      boxShadow: "0 2px 6px rgba(0,0,0,0.18)",
     });
 
     btn.addEventListener("click", async (e) => {
@@ -129,7 +135,13 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   }
 
   if (message.type === "GET_COLLECTOR_STATE") {
-    sendResponse({ ok: true, running: collectorRunning, stats: collectorStats });
+    const detectedPosts = findPostElements(document).length;
+    sendResponse({
+      ok: true,
+      running: collectorRunning,
+      stats: collectorStats,
+      detectedPosts,
+    });
     return false;
   }
 
@@ -141,7 +153,7 @@ async function runSafeCollector(options: {
   rule: TopicFilterRule | null;
 }) {
   collectorRunning = true;
-  collectorStats = { scanned: 0, saved: 0, skipped: 0, errors: 0 };
+  collectorStats = { scanned: 0, saved: 0, skipped: 0, errors: 0, lastError: "" };
   const processedKeys = new Set<string>();
   const maxPosts = Math.min(250, Math.max(1, options.maxPosts || 100));
   let consecutiveErrors = 0;
@@ -230,8 +242,10 @@ async function runSafeCollector(options: {
         } else {
           collectorStats.saved += 1;
         }
-      } catch {
+      } catch (err) {
         collectorStats.errors += 1;
+        collectorStats.lastError =
+          err instanceof Error ? err.message : String(err);
         consecutiveErrors += 1;
         if (consecutiveErrors >= 5) {
           collectorRunning = false;
