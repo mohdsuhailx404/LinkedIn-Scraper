@@ -327,6 +327,7 @@ async function refreshCollectorState() {
     ok?: boolean;
     running?: boolean;
     detectedPosts?: number;
+    diagnostics?: Record<string, unknown> | null;
     stats?: {
       scanned: number;
       saved: number;
@@ -340,7 +341,11 @@ async function refreshCollectorState() {
     toggleCollectorBtn.textContent = "Stop Auto-Scroll";
     collectorStatus.textContent = `Running: scanned ${resp.stats?.scanned ?? 0}, saved ${resp.stats?.saved ?? 0}, errors ${resp.stats?.errors ?? 0}${resp.stats?.lastError ? `\nLast error: ${resp.stats.lastError}` : ""}`;
   } else if (resp?.ok) {
-    collectorStatus.textContent = `Detected ${resp.detectedPosts ?? 0} post card(s) on this LinkedIn tab.`;
+    const count = resp.detectedPosts ?? 0;
+    collectorStatus.textContent =
+      count > 0
+        ? `Detected ${count} post card(s) on this LinkedIn tab.`
+        : `Detected 0 posts. Debug: ${JSON.stringify(resp.diagnostics ?? {})}`;
   } else {
     collectorStatus.textContent = "Refresh this LinkedIn tab once after reloading the extension.";
   }

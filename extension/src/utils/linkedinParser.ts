@@ -8,12 +8,24 @@ export interface ParsedLinkedInPost {
   imageUrls: string[];
 }
 
+export interface DomDiagnostics {
+  url: string;
+  isIframe: boolean;
+  primaryMatches: number;
+  urnNodes: number;
+  postLinks: number;
+  socialButtons: number;
+  mediaImages: number;
+  listItems: number;
+}
+
 const PRIMARY_POST_SELECTORS = [
   'div[data-urn^="urn:li:activity:"]',
   'div[data-id^="urn:li:activity:"]',
   'div[data-urn^="urn:li:ugcPost:"]',
   'div[data-chameleon-result-urn^="urn:li:"]',
   '[data-view-name="feed-full-update"]',
+  '[data-testid="main-feed-activity-card"]',
   'article[data-urn]',
   ".feed-shared-update-v2",
 ];
@@ -30,7 +42,7 @@ export function findPostElements(root: ParentNode = document): HTMLElement[] {
     const nodes = root.querySelectorAll<HTMLElement>(selector);
     for (const el of nodes) {
       if (el.parentElement?.closest(combinedPrimary)) continue;
-      if (el.offsetHeight < 80) continue;
+      if (el.offsetHeight > 0 && el.offsetHeight < 80) continue;
       if (!seen.has(el)) {
         seen.add(el);
         results.push(el);
@@ -38,44 +50,87 @@ export function findPostElements(root: ParentNode = document): HTMLElement[] {
     }
   }
 
-  // Structural fallback for LinkedIn SDUI search/feed cards that omit data-urn & legacy classes
-  if (results.length === 0) {
-    const fallbackCards = findPostCardsByStructure(root);
-    for (const card of fallbackCards) {
-      if (!seen.has(card)) {
-        seen.add(card);
-        results.push(card);
-      }
-    }
-  }
+  if (results.length > 0) return deduplicateNested(results);
 
-  return results;
-}
-
-function findPostCardsByStructure(root: ParentNode): HTMLElement[] {
-  const candidates: HTMLElement[] = [];
-  const seen = new Set<HTMLElement>();
-
-  // First check semantic list items / search result cards
+  // Fallback 1: listitem / search result cards
   const listItems = root.querySelectorAll<HTMLElement>(
     'div[role="listitem"], li.reusable-search__result-container, div[componentkey*="FeedType"]'
   );
   for (const item of listItems) {
     if (isLikelyPostCard(item)) {
-      candidates.push(item);
-      seen.add(item);
+      results.push(item);
     }
   }
-  if (candidates.length > 0) return deduplicateNested(candidates);
+  if (results.length > 0) return deduplicateNested(results);
 
-  // Second fallback: locate Comment/Repost/Like social buttons and walk up to the card root
-  const socialButtons = root.querySelectorAll<HTMLElement>(
-    'button[aria-label*="Like" i], button[aria-label*="React" i], button[aria-label*="Comment" i], button[aria-label*="Repost" i]'
-  );
+  // Fallback 2: social action buttons (matching either aria-label OR visible text Like/Comment/Repost)
+  const socialCards = findCardsFromSocialButtons(root);
+  if (socialCards.length > 0) return deduplicateNested(socialCards);
 
-  for (const btn of socialButtons) {
+  // Fallback 3: post permalinks (/feed/update/ or /posts/) or embedded [data-urn]
+  const linkCards = findCardsFromPostLinksOrUrns(root);
+  if (linkCards.length > 0) return deduplicateNested(linkCards);
+
+  // Fallback 4: large media flyer images inside LinkedIn feed/search
+  const mediaCards = findCardsFromMediaImages(root);
+  return deduplicateNested(mediaCards);
+}
+
+export function getDomDiagnostics(root: ParentNode = document): DomDiagnostics {
+  const primaryMatches = root.querySelectorAll(PRIMARY_POST_SELECTORS.join(",")).length;
+  const urnNodes = root.querySelectorAll('[data-urn*="urn:li:"], [data-id*="urn:li:"]').length;
+  const postLinks = root.querySelectorAll('a[href*="/feed/update/"], a[href*="/posts/"]').length;
+  const socialButtons = findSocialActionElements(root).length;
+  const mediaImages = [...root.querySelectorAll<HTMLImageElement>('img[src*="media.licdn.com/dms/image"]')].filter(
+    (img) => {
+      const r = img.getBoundingClientRect();
+      return (img.naturalWidth || r.width) >= 180;
+    }
+  ).length;
+  const listItems = root.querySelectorAll('div[role="listitem"], li').length;
+
+  return {
+    url: window.location.pathname,
+    isIframe: window.self !== window.top,
+    primaryMatches,
+    urnNodes,
+    postLinks,
+    socialButtons,
+    mediaImages,
+    listItems,
+  };
+}
+
+function findSocialActionElements(root: ParentNode): HTMLElement[] {
+  const matches: HTMLElement[] = [];
+  const interactive = root.querySelectorAll<HTMLElement>('button, [role="button"]');
+  for (const el of interactive) {
+    const aria = (el.getAttribute("aria-label") || "").trim().toLowerCase();
+    const txt = (el.innerText || "").trim().toLowerCase();
+    if (
+      aria.includes("like") ||
+      aria.includes("react") ||
+      aria.includes("comment") ||
+      aria.includes("repost") ||
+      txt === "like" ||
+      txt === "comment" ||
+      txt === "repost" ||
+      txt === "send"
+    ) {
+      matches.push(el);
+    }
+  }
+  return matches;
+}
+
+function findCardsFromSocialButtons(root: ParentNode): HTMLElement[] {
+  const cards: HTMLElement[] = [];
+  const seen = new Set<HTMLElement>();
+  const buttons = findSocialActionElements(root);
+
+  for (const btn of buttons) {
     let cur: HTMLElement | null = btn.parentElement;
-    for (let depth = 0; depth < 10 && cur; depth++) {
+    for (let depth = 0; depth < 12 && cur; depth++) {
       if (
         cur.tagName === "MAIN" ||
         cur.tagName === "BODY" ||
@@ -84,52 +139,120 @@ function findPostCardsByStructure(root: ParentNode): HTMLElement[] {
         break;
       }
 
+      const commentBtns = findSocialActionElements(cur).filter((b) => {
+        const a = (b.getAttribute("aria-label") || "").toLowerCase();
+        const t = (b.innerText || "").trim().toLowerCase();
+        return a.includes("comment") || t === "comment";
+      });
+      if (commentBtns.length > 1) break;
+
       const hasActor = Boolean(
-        cur.querySelector('a[href*="/in/"], a[href*="/company/"]')
+        cur.querySelector('a[href*="/in/"], a[href*="/company/"], a[href*="/school/"]')
       );
-      const socialBarCount = cur.querySelectorAll(
-        'button[aria-label*="Comment" i]'
-      ).length;
+      const hasBody =
+        cur.innerText.trim().length > 30 ||
+        Boolean(cur.querySelector('img[src*="media.licdn.com"]'));
 
-      // Stop if we climbed into a wrapper containing multiple posts
-      if (socialBarCount > 1) break;
-
-      if (hasActor && cur.offsetHeight >= 140 && cur.offsetHeight <= 3000) {
-        // Prefer role="listitem" or card-styled container if one more parent wraps just this single post
-        const parent = cur.parentElement;
+      if (hasActor && hasBody && cur.getBoundingClientRect().height >= 120) {
+        // Climb one level if parent is an explicit listitem/card wrapping solely this post
+        const p = cur.parentElement;
         if (
-          parent &&
-          parent.tagName !== "MAIN" &&
-          parent.querySelectorAll('button[aria-label*="Comment" i]').length === 1 &&
-          (parent.getAttribute("role") === "listitem" ||
-            parent.hasAttribute("data-view-name") ||
-            parent.className.includes("card"))
+          p &&
+          p.tagName !== "MAIN" &&
+          p.getAttribute("role") !== "main" &&
+          (p.getAttribute("role") === "listitem" ||
+            p.tagName === "LI" ||
+            p.tagName === "ARTICLE" ||
+            p.hasAttribute("data-view-name")) &&
+          findSocialActionElements(p).filter((b) => {
+            const a = (b.getAttribute("aria-label") || "").toLowerCase();
+            const t = (b.innerText || "").trim().toLowerCase();
+            return a.includes("comment") || t === "comment";
+          }).length <= 1
         ) {
-          cur = parent;
+          cur = p;
         }
         if (!seen.has(cur)) {
           seen.add(cur);
-          candidates.push(cur);
+          cards.push(cur);
         }
         break;
       }
       cur = cur.parentElement;
     }
   }
+  return cards;
+}
 
-  return deduplicateNested(candidates);
+function findCardsFromPostLinksOrUrns(root: ParentNode): HTMLElement[] {
+  const anchors = root.querySelectorAll<HTMLElement>(
+    'a[href*="/feed/update/"], a[href*="/posts/"], [data-urn*="urn:li:activity:"], [data-urn*="urn:li:ugcPost:"]'
+  );
+  return climbToCards(anchors);
+}
+
+function findCardsFromMediaImages(root: ParentNode): HTMLElement[] {
+  const imgs = [...root.querySelectorAll<HTMLImageElement>('img[src*="media.licdn.com/dms/image"]')].filter(
+    (img) => {
+      if (img.closest('a[href*="/in/"]')) return false;
+      const r = img.getBoundingClientRect();
+      return (img.naturalWidth || r.width) >= 200 && (img.naturalHeight || r.height) >= 150;
+    }
+  );
+  return climbToCards(imgs);
+}
+
+function climbToCards(seeds: Iterable<HTMLElement>): HTMLElement[] {
+  const cards: HTMLElement[] = [];
+  const seen = new Set<HTMLElement>();
+
+  for (const seed of seeds) {
+    let cur: HTMLElement | null = seed.parentElement;
+    for (let depth = 0; depth < 10 && cur; depth++) {
+      if (
+        cur.tagName === "MAIN" ||
+        cur.tagName === "BODY" ||
+        cur.getAttribute("role") === "main"
+      ) {
+        break;
+      }
+      const rect = cur.getBoundingClientRect();
+      const hasActor = Boolean(
+        cur.querySelector('a[href*="/in/"], a[href*="/company/"], a[href*="/school/"]')
+      );
+      if (
+        hasActor &&
+        rect.height >= 140 &&
+        rect.height <= 4000 &&
+        (cur.getAttribute("role") === "listitem" ||
+          cur.tagName === "LI" ||
+          cur.tagName === "ARTICLE" ||
+          cur.hasAttribute("data-view-name") ||
+          cur.className.includes("card") ||
+          depth >= 3)
+      ) {
+        if (!seen.has(cur)) {
+          seen.add(cur);
+          cards.push(cur);
+        }
+        break;
+      }
+      cur = cur.parentElement;
+    }
+  }
+  return cards;
 }
 
 function isLikelyPostCard(el: HTMLElement): boolean {
-  if (el.offsetHeight < 120) return false;
-  const hasActor = Boolean(el.querySelector('a[href*="/in/"], a[href*="/company/"]'));
-  const hasSocialOrMedia = Boolean(
-    el.querySelector(
-      'button[aria-label*="Like" i], button[aria-label*="React" i], button[aria-label*="Comment" i], img[src*="media.licdn.com"]'
-    )
+  const height = el.getBoundingClientRect().height;
+  if (height < 120) return false;
+  const hasActor = Boolean(
+    el.querySelector('a[href*="/in/"], a[href*="/company/"], a[href*="/school/"]')
   );
-  const socialCount = el.querySelectorAll('button[aria-label*="Comment" i]').length;
-  return hasActor && hasSocialOrMedia && socialCount <= 1;
+  const hasMediaOrSocial =
+    findSocialActionElements(el).length > 0 ||
+    Boolean(el.querySelector('img[src*="media.licdn.com"]'));
+  return hasActor && hasMediaOrSocial;
 }
 
 function deduplicateNested(elements: HTMLElement[]): HTMLElement[] {
@@ -142,7 +265,7 @@ function deduplicateNested(elements: HTMLElement[]): HTMLElement[] {
  * Expands "...see more" truncation inside a post element if present.
  */
 export async function expandSeeMore(postEl: HTMLElement): Promise<void> {
-  const buttons = postEl.querySelectorAll<HTMLButtonElement>("button, a[role='button']");
+  const buttons = postEl.querySelectorAll<HTMLElement>("button, a[role='button']");
   for (const btn of buttons) {
     const label = (btn.innerText || btn.getAttribute("aria-label") || "")
       .trim()
@@ -241,14 +364,17 @@ function extractAuthor(postEl: HTMLElement): {
 
   const authorLink =
     actorContainer.querySelector<HTMLAnchorElement>('a[href*="/in/"]') ||
-    actorContainer.querySelector<HTMLAnchorElement>('a[href*="/company/"]');
+    actorContainer.querySelector<HTMLAnchorElement>('a[href*="/company/"]') ||
+    actorContainer.querySelector<HTMLAnchorElement>('a[href*="/school/"]');
 
   const nameEl =
     actorContainer.querySelector<HTMLElement>(
       '.update-components-actor__title span[aria-hidden="true"]'
     ) ||
     actorContainer.querySelector<HTMLElement>('.update-components-actor__name span') ||
-    actorContainer.querySelector<HTMLElement>('a[href*="/in/"] span, a[href*="/company/"] span') ||
+    actorContainer.querySelector<HTMLElement>(
+      'a[href*="/in/"] span, a[href*="/company/"] span'
+    ) ||
     authorLink;
 
   const headlineEl = actorContainer.querySelector<HTMLElement>(
@@ -279,7 +405,6 @@ function extractPostText(postEl: HTMLElement): string {
     if (cleaned) return cleaned;
   }
 
-  // Fallback for SDUI posts with obfuscated classes: pick longest text paragraph outside actor/buttons
   const textBlocks = postEl.querySelectorAll<HTMLElement>("p, span[dir='ltr'], div[dir='ltr']");
   let best = "";
   for (const block of textBlocks) {
@@ -287,7 +412,7 @@ function extractPostText(postEl: HTMLElement): string {
       continue;
     }
     const text = cleanText(block.innerText);
-    if (text.length > best.length && text.length >= 25) {
+    if (text.length > best.length && text.length >= 8) {
       best = text;
     }
   }
@@ -304,7 +429,6 @@ function extractMediaImageUrls(postEl: HTMLElement): string[] {
     if (!src || !src.startsWith("http")) continue;
     if (src.includes("data:image/")) continue;
 
-    // Exclude tiny UI icons, emojis, reaction icons, and small profile avatars
     const rect = img.getBoundingClientRect();
     const naturalW = img.naturalWidth || rect.width;
     const naturalH = img.naturalHeight || rect.height;
@@ -312,7 +436,6 @@ function extractMediaImageUrls(postEl: HTMLElement): string[] {
       continue;
     }
 
-    // Skip profile headshots / company logos in actor header
     if (
       img.closest('[data-view-name="feed-actor"]') ||
       img.closest(".update-components-actor") ||

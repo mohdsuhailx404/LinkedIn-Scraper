@@ -1,4 +1,8 @@
-import { findPostElements, parsePostElement } from "./utils/linkedinParser";
+import {
+  findPostElements,
+  getDomDiagnostics,
+  parsePostElement,
+} from "./utils/linkedinParser";
 import { shouldProcessPost, type TopicFilterRule } from "./utils/preFilter";
 
 const BUTTON_ATTR = "data-li-ai-extractor-attached";
@@ -99,6 +103,12 @@ async function handleSingleExtract(
 }
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  const isIframe = window.self !== window.top;
+  if (isIframe && findPostElements(document).length === 0) {
+    // Let the main LinkedIn frame (or the frame actually containing posts) respond
+    return false;
+  }
+
   if (message.type === "PARSE_PRIMARY_POST") {
     const posts = findPostElements(document);
     const target = posts[0];
@@ -136,11 +146,13 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   if (message.type === "GET_COLLECTOR_STATE") {
     const detectedPosts = findPostElements(document).length;
+    const diagnostics = detectedPosts === 0 ? getDomDiagnostics(document) : null;
     sendResponse({
       ok: true,
       running: collectorRunning,
       stats: collectorStats,
       detectedPosts,
+      diagnostics,
     });
     return false;
   }
@@ -270,11 +282,16 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-let debounceTimer: number | undefined;
-const observer = new MutationObserver(() => {
-  if (debounceTimer) window.clearTimeout(debounceTimer);
-  debounceTimer = window.setTimeout(injectButtons, 500);
-});
+function initContentScript() {
+  if (!document.body) return;
+  let debounceTimer: number | undefined;
+  const observer = new MutationObserver(() => {
+    if (debounceTimer) window.clearTimeout(debounceTimer);
+    debounceTimer = window.setTimeout(injectButtons, 500);
+  });
 
-injectButtons();
-observer.observe(document.body, { childList: true, subtree: true });
+  injectButtons();
+  observer.observe(document.body, { childList: true, subtree: true });
+}
+
+initContentScript();
