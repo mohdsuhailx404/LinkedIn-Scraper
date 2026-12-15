@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>LinkedIn AI Extractor</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header>
+    <h1>LinkedIn AI Extractor</h1>
+    <span id="dailyStats" class="badge">Today: 0 saved</span>
+  </header>
+
+  <section class="card">
+    <label for="focusSelect">Extraction Focus / Topic</label>
+    <select id="focusSelect">
+      <option value="all">All Posts (Save Everything)</option>
+      <option value="hiring">Hiring & Job Openings</option>
+      <option value="funding">Seed / Series A Funding</option>
+      <option value="agency_or_sales_lead">Agency & Sales Leads</option>
+      <option value="event">Events & Webinars</option>
+    </select>
+    <p class="hint">
+      Every capture extracts <strong>all details</strong> present in the post &amp; flyers into Supabase + CSV.
+    </p>
+  </section>
+
+  <section class="card">
+    <label for="directUrls">Direct Post URL(s)</label>
+    <textarea
+      id="directUrls"
+      rows="3"
+      placeholder="Paste one or more LinkedIn post URLs (one per line)..."
+    ></textarea>
+    <button id="extractUrlsBtn" class="primary">Extract URL(s)</button>
+    <div id="directStatus" class="status"></div>
+  </section>
+
+  <section class="card">
+    <label for="searchQuery">Boolean Discovery Query</label>
+    <input
+      id="searchQuery"
+      type="text"
+      placeholder='e.g. ("seed round" OR "Series A") AND ("raised")'
+    />
+    <div class="row">
+      <button id="openSearchBtn" class="secondary">Open LinkedIn Search</button>
+      <button id="toggleCollectorBtn" class="secondary">Start Auto-Scroll</button>
+    </div>
+    <div id="collectorStatus" class="status"></div>
+  </section>
+
+  <section class="card">
+    <div class="row">
+      <button id="openDashboardBtn" class="secondary">Open Dashboard</button>
+      <button id="downloadCsvBtn" class="secondary">Export CSV</button>
+    </div>
+    <details>
+      <summary>Backend Settings</summary>
+      <div class="settings-grid">
+        <label for="backendUrl">Backend URL</label>
+        <input id="backendUrl" type="url" />
+        <label for="apiKey">API Key</label>
+        <input id="apiKey" type="password" />
+        <label for="capturedBy">Your Name / Tag</label>
+        <input id="capturedBy" type="text" />
+        <label for="autoScrollLimit">Auto-Scroll Cap</label>
+        <input id="autoScrollLimit" type="number" min="5" max="250" />
+        <button id="saveSettingsBtn" class="primary">Save Settings</button>
+        <div id="settingsStatus" class="status"></div>
+      </div>
+    </details>
+  </section>
+
+  <script src="popup.js"></script>
+</body>
+</html>

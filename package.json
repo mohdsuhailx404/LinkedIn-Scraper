@@ -1,0 +1,13 @@
+{
+  "name": "linkedin-ai-extractor",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Chrome extension + Gemini multimodal AI pipeline for extracting structured LinkedIn post data into Supabase & CSV",
+  "scripts": {
+    "dev:backend": "npm --prefix backend run dev",
+    "build:backend": "npm --prefix backend run build",
+    "test:backend": "npm --prefix backend test",
+    "build:extension": "npm --prefix extension run build",
+    "typecheck": "npm --prefix backend run typecheck && npm --prefix extension run typecheck"
+  }
+}
