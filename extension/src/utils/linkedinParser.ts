@@ -275,10 +275,11 @@ export async function expandSeeMore(postEl: HTMLElement): Promise<void> {
       label === "...see more" ||
       label === "see more" ||
       label === "more" ||
-      label.includes("see more")
+      label === "…more" ||
+      label === "...more"
     ) {
       btn.click();
-      await sleep(250);
+      await sleep(150);
     }
   }
 }
@@ -330,7 +331,8 @@ function extractUrnFromDescendants(postEl: HTMLElement): string | null {
     const found = extractUrnFromString(a.href);
     if (found) return found;
   }
-  return null;
+
+  return extractUrnFromString(postEl.innerHTML);
 }
 
 function extractUrnFromString(value: string): string | null {

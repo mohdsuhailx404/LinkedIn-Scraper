@@ -352,4 +352,9 @@ async function refreshCollectorState() {
   }
 }
 
+setInterval(() => {
+  void refreshCollectorState();
+  void refreshDailyStats();
+}, 1500);
+
 void init();

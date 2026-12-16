@@ -169,9 +169,9 @@ async function runSafeCollector(options: {
   const processedKeys = new Set<string>();
   const maxPosts = Math.min(250, Math.max(1, options.maxPosts || 100));
   let consecutiveErrors = 0;
+  let emptyScrollCycles = 0;
 
   while (collectorRunning && collectorStats.saved < maxPosts) {
-    // Safety circuit-breaker if LinkedIn serves checkpoint/login wall
     if (
       window.location.pathname.includes("/checkpoint/") ||
       window.location.pathname.includes("/login")
@@ -189,8 +189,14 @@ async function runSafeCollector(options: {
     for (const el of elements) {
       if (!collectorRunning) break;
       const post = await parsePostElement(el);
-      const key = post.postUrn || post.postUrl || post.postText.slice(0, 80);
-      if (!key || processedKeys.has(key)) continue;
+      const hasSpecificUrl =
+        post.postUrl && post.postUrl !== window.location.href;
+      const key =
+        post.postUrn ||
+        (hasSpecificUrl ? post.postUrl : "") ||
+        `${post.authorName ?? ""}|${post.postText.slice(0, 100)}|${post.imageUrls[0] ?? ""}`;
+
+      if (!key || key === "||" || processedKeys.has(key)) continue;
       processedKeys.add(key);
       collectorStats.scanned += 1;
 
@@ -201,10 +207,22 @@ async function runSafeCollector(options: {
       });
       if (!filterCheck.pass) {
         collectorStats.skipped += 1;
+        setCardBadge(el, "Skipped", "#f1f5f9", "#64748b", "#cbd5e1");
         continue;
       }
 
       parsedBatch.push({ el, post });
+    }
+
+    if (parsedBatch.length === 0) {
+      emptyScrollCycles += 1;
+      if (emptyScrollCycles >= 6) {
+        collectorStats.lastError = "No more new posts loaded on this page.";
+        collectorRunning = false;
+        break;
+      }
+    } else {
+      emptyScrollCycles = 0;
     }
 
     // Batch check existing URNs before uploading/calling Gemini
@@ -231,9 +249,12 @@ async function runSafeCollector(options: {
       if (!collectorRunning || collectorStats.saved >= maxPosts) break;
       if (item.post.postUrn && existingSet.has(item.post.postUrn)) {
         collectorStats.skipped += 1;
+        setCardBadge(item.el, "Duplicate", "#f1f5f9", "#475569", "#94a3b8");
         continue;
       }
 
+      setCardBadge(item.el, "Extracting...", "#e0f2fe", "#0a66c2", "#0a66c2");
+      let wasDuplicate = false;
       try {
         const resp = (await chrome.runtime.sendMessage({
           type: "INGEST_POST",
@@ -242,7 +263,11 @@ async function runSafeCollector(options: {
             capturedMode: "auto_scroll",
             requestedFocus: options.rule?.id ?? "all",
           },
-        })) as { ok: boolean; error?: string; result?: { status?: string } };
+        })) as {
+          ok: boolean;
+          error?: string;
+          result?: { status?: string; record?: { extraction?: { primary_category?: string } } };
+        };
 
         if (!resp.ok) {
           throw new Error(resp.error || "Ingest failed");
@@ -250,14 +275,25 @@ async function runSafeCollector(options: {
 
         consecutiveErrors = 0;
         if (resp.result?.status === "duplicate") {
+          wasDuplicate = true;
           collectorStats.skipped += 1;
+          setCardBadge(item.el, "Duplicate", "#f1f5f9", "#475569", "#94a3b8");
         } else {
           collectorStats.saved += 1;
+          const cat = resp.result?.record?.extraction?.primary_category;
+          setCardBadge(
+            item.el,
+            cat ? `Saved (${cat})` : "Saved ✓",
+            "#dcfce7",
+            "#166534",
+            "#16a34a"
+          );
         }
       } catch (err) {
         collectorStats.errors += 1;
         collectorStats.lastError =
           err instanceof Error ? err.message : String(err);
+        setCardBadge(item.el, "Retry", "#fee2e2", "#991b1b", "#dc2626");
         consecutiveErrors += 1;
         if (consecutiveErrors >= 5) {
           collectorRunning = false;
@@ -265,17 +301,57 @@ async function runSafeCollector(options: {
         }
       }
 
-      // Free-tier + LinkedIn-friendly randomized pause (4.5s - 7.5s)
-      await sleep(4500 + Math.floor(Math.random() * 3000));
+      // Backend GeminiRateLimiter already enforces RPM; keep a short polite gap on new saves
+      await sleep(wasDuplicate ? 150 : 1000 + Math.floor(Math.random() * 800));
     }
 
     if (!collectorRunning || collectorStats.saved >= maxPosts) break;
 
-    window.scrollBy({ top: window.innerHeight * 0.85, behavior: "smooth" });
-    await sleep(3000 + Math.floor(Math.random() * 3000));
+    // Scroll to bottom of last post card and click "Show more results" if LinkedIn shows it
+    const lastEl = elements[elements.length - 1];
+    if (lastEl) {
+      lastEl.scrollIntoView({ behavior: "smooth", block: "end" });
+    }
+    window.scrollBy({ top: Math.max(800, window.innerHeight), behavior: "smooth" });
+    clickShowMoreResultsIfPresent();
+    await sleep(2200 + Math.floor(Math.random() * 1200));
   }
 
   collectorRunning = false;
+}
+
+function setCardBadge(
+  postEl: HTMLElement,
+  text: string,
+  background: string,
+  color: string,
+  borderColor: string
+) {
+  const buttons = postEl.querySelectorAll<HTMLButtonElement>("button");
+  for (const b of buttons) {
+    if (
+      b.title === "Extract all post & flyer details with Gemini AI" ||
+      ["Extract", "Extracting...", "Duplicate", "Retry", "Skipped"].includes(b.textContent || "") ||
+      (b.textContent || "").startsWith("Saved")
+    ) {
+      b.textContent = text;
+      b.style.background = background;
+      b.style.color = color;
+      b.style.borderColor = borderColor;
+      return;
+    }
+  }
+}
+
+function clickShowMoreResultsIfPresent() {
+  const buttons = document.querySelectorAll<HTMLButtonElement>("button");
+  for (const btn of buttons) {
+    const txt = (btn.innerText || "").trim().toLowerCase();
+    if (txt === "show more results" || txt === "see more results") {
+      btn.click();
+      return;
+    }
+  }
 }
 
 function sleep(ms: number): Promise<void> {
