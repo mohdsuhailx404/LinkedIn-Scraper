@@ -285,7 +285,8 @@ toggleCollectorBtn.addEventListener("click", async () => {
 
 openDashboardBtn.addEventListener("click", async () => {
   const base = backendUrlInput.value.trim().replace(/\/+$/, "");
-  await chrome.tabs.create({ url: `${base}/` });
+  const key = encodeURIComponent(apiKeyInput.value.trim());
+  await chrome.tabs.create({ url: key ? `${base}/#api_key=${key}` : `${base}/` });
 });
 
 downloadCsvBtn.addEventListener("click", async () => {

@@ -138,9 +138,19 @@ function renderDashboardHtml(): string {
   </table>
   <script>
     const keyInput = document.getElementById('apiKey');
-    keyInput.value = localStorage.getItem('li_ext_api_key') || 'dev-local-secret-change-me';
+    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    const hashKey = hashParams.get('api_key');
+    if (hashKey) {
+      localStorage.setItem('li_ext_api_key', hashKey);
+      history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
+    keyInput.value = localStorage.getItem('li_ext_api_key') || '';
     async function loadPosts() {
       const key = keyInput.value.trim();
+      if (!key) {
+        document.getElementById('meta').textContent = 'Enter your Render API_AUTH_KEY above and click Refresh.';
+        return;
+      }
       localStorage.setItem('li_ext_api_key', key);
       const cat = document.getElementById('category').value;
       const search = document.getElementById('search').value.trim();
@@ -173,6 +183,11 @@ function renderDashboardHtml(): string {
     }
     function downloadCsv() {
       const key = keyInput.value.trim();
+      if (!key) {
+        document.getElementById('meta').textContent = 'Enter your Render API_AUTH_KEY above before exporting CSV.';
+        return;
+      }
+      localStorage.setItem('li_ext_api_key', key);
       const cat = document.getElementById('category').value;
       const search = document.getElementById('search').value.trim();
       const params = new URLSearchParams({ category: cat, search, api_key: key });
